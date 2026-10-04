@@ -1,10 +1,13 @@
-"""
+﻿"""
 Automated Test Suite for Departmental SIWES Assistant (DSA)
 ------------------------------------------------------------
 Tests database models, route endpoints, placement search,
 student profile persistence, admin authentication, and
 role + permission + scope authorization.
 """
+
+from pathlib import Path
+
 import unittest
 from datetime import datetime, timedelta
 from sqlalchemy.exc import IntegrityError
@@ -359,16 +362,26 @@ class DSATestCase(unittest.TestCase):
             name='View Department Students',
             slug='view_department_students'
         )
+        siwes_configuration_permission = Permission(
+            name='Manage SIWES Configuration',
+            slug='manage_siwes_configuration'
+        )
         role = Role(
             name='Departmental SIWES Coordinator',
             slug='departmental_siwes_coordinator',
             description='Department-scoped SIWES coordinator',
             is_active=True
         )
-        db.session.add_all([user, permission, role])
+        db.session.add_all([
+            user,
+            permission,
+            siwes_configuration_permission,
+            role
+        ])
         db.session.flush()
 
         role.permissions.append(permission)
+        role.permissions.append(siwes_configuration_permission)
 
         assignment = UserRoleAssignment(
             user_id=user.id,
@@ -3339,6 +3352,38 @@ class DSATestCase(unittest.TestCase):
         )
         self.assertEqual(platform_assignment.status, "Approved")
 
+    def test_platform_admin_can_access_siwes_review_route(self):
+        hierarchy = self._create_authorization_fixture()
+        admin = self._create_platform_admin_security_fixture()
+
+        programme_id = hierarchy["programme_a"].id
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = admin["platform_admin"].id
+
+        response = self.client.get(
+            f"/admin/siwes-review/{programme_id}"
+        )
+
+        self.assertNotEqual(response.status_code, 403)
+
+    def test_non_platform_admin_cannot_access_siwes_review_route(self):
+        hierarchy = self._create_authorization_fixture()
+        admin = self._create_platform_admin_security_fixture()
+
+        programme_id = hierarchy["programme_a"].id
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = admin["managed_user"].id
+
+        response = self.client.get(
+            f"/admin/siwes-review/{programme_id}"
+        )
+
+        self.assertEqual(response.status_code, 403)
+
     def test_authorization_allows_approved_department_scope(self):
         data = self._create_authorization_fixture()
         self.assertTrue(user_has_permission(
@@ -3381,6 +3426,331 @@ class DSATestCase(unittest.TestCase):
             'view_department_students',
             institution_id=data['institution_a'].id,
             department_id=data['department_b'].id
+        ))
+
+    def test_siwes_configuration_edit_get_allows_authorized_department_coordinator(self):
+        data = self._create_authorization_fixture()
+
+        with self.client.session_transaction() as session:
+            session["user_id"] = data["user"].id
+
+        response = self.client.get(
+            f'/admin/siwes-configurations/{data["programme_a"].id}/edit'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            b"SIWES Configuration",
+            response.data
+        )
+
+    def test_siwes_configuration_edit_post_updates_authorized_programme(self):
+        data = self._create_authorization_fixture()
+
+        with self.client.session_transaction() as session:
+            session["user_id"] = data["user"].id
+
+        response = self.client.post(
+            f'/admin/siwes-configurations/{data["programme_a"].id}/edit',
+            data={
+                "siwes_status": "Required",
+                "duration_months": "6",
+                "eligible_level": "400 Level",
+                "timing": "Second Semester",
+                "semester": "Second Semester",
+                "required_forms": "ITF Form 8, Logbook",
+                "special_requirements": "Industrial placement required.",
+                "verification_source": "ITF",
+                "verification_reference": "ITF-SIWES-TEST-001",
+            },
+            follow_redirects=False,
+        )
+
+        self.assertEqual(response.status_code, 302)
+
+        configuration = data["programme_a"].siwes_configuration
+        self.assertIsNotNone(configuration)
+        self.assertEqual(configuration.siwes_status, "Required")
+        self.assertEqual(configuration.duration_months, 6)
+        self.assertEqual(configuration.eligible_level, "400 Level")
+        self.assertEqual(configuration.timing, "Second Semester")
+        self.assertEqual(configuration.semester, "Second Semester")
+        self.assertEqual(
+            configuration.required_forms,
+            "ITF Form 8, Logbook"
+        )
+        self.assertEqual(
+            configuration.special_requirements,
+            "Industrial placement required."
+        )
+        self.assertEqual(configuration.verification_source, "ITF")
+        self.assertEqual(
+            configuration.verification_reference,
+            "ITF-SIWES-TEST-001"
+        )
+
+    def test_siwes_configuration_edit_sets_and_clears_last_verified(self):
+        data = self._create_authorization_fixture()
+
+        with self.client.session_transaction() as session:
+            session["user_id"] = data["user"].id
+
+        response = self.client.post(
+            f'/admin/siwes-configurations/{data["programme_a"].id}/edit',
+            data={
+                "siwes_status": "Required",
+                "duration_months": "6",
+                "eligible_level": "400 Level",
+                "verification_source": "ITF",
+                "verification_reference": "https://example.com/itf-reference",
+            },
+            follow_redirects=False,
+        )
+
+        self.assertEqual(response.status_code, 302)
+
+        configuration = data["programme_a"].siwes_configuration
+        self.assertIsNotNone(configuration)
+        self.assertIsNotNone(configuration.last_verified)
+
+        first_verified = configuration.last_verified
+
+        response = self.client.post(
+            f'/admin/siwes-configurations/{data["programme_a"].id}/edit',
+            data={
+                "siwes_status": "Pending Verification",
+                "duration_months": "6",
+                "eligible_level": "400 Level",
+                "verification_source": "",
+                "verification_reference": "",
+            },
+            follow_redirects=False,
+        )
+
+        self.assertEqual(response.status_code, 302)
+
+        db.session.refresh(configuration)
+        self.assertEqual(configuration.siwes_status, "Pending Verification")
+        self.assertIsNone(configuration.last_verified)
+        self.assertIsNotNone(first_verified)
+
+    def test_siwes_configuration_edit_denies_other_department_programme(self):
+        data = self._create_authorization_fixture()
+
+        with self.client.session_transaction() as session:
+            session["user_id"] = data["user"].id
+
+        response = self.client.get(
+            f'/admin/siwes-configurations/{data["programme_a_other"].id}/edit'
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_siwes_configuration_edit_rejects_invalid_status(self):
+        data = self._create_authorization_fixture()
+
+        with self.client.session_transaction() as session:
+            session["user_id"] = data["user"].id
+
+        response = self.client.post(
+            f'/admin/siwes-configurations/{data["programme_a"].id}/edit',
+            data={
+                "siwes_status": "INVALID STATUS",
+                "duration_months": "6",
+                "eligible_level": "400 Level",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        configuration = data["programme_a"].siwes_configuration
+        self.assertIsNone(configuration)
+
+    def test_siwes_configuration_edit_rejects_non_positive_duration(self):
+        data = self._create_authorization_fixture()
+
+        with self.client.session_transaction() as session:
+            session["user_id"] = data["user"].id
+
+        response = self.client.post(
+            f'/admin/siwes-configurations/{data["programme_a"].id}/edit',
+            data={
+                "siwes_status": "Required",
+                "duration_months": "0",
+                "eligible_level": "400 Level",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        configuration = data["programme_a"].siwes_configuration
+        self.assertIsNone(configuration)
+
+    def test_siwes_configuration_list_allows_authorized_department_coordinator(self):
+        data = self._create_authorization_fixture()
+
+        configuration = SIWESConfiguration(
+            programme_id=data["programme_a"].id,
+            siwes_status="Required",
+        )
+        db.session.add(configuration)
+        db.session.commit()
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = data["user"].id
+
+        response = self.client.get("/admin/siwes-configurations")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            data["programme_a"].name.encode(),
+            response.data,
+        )
+
+    def test_siwes_configuration_list_excludes_other_department_programme(self):
+        data = self._create_authorization_fixture()
+
+        configuration_a = SIWESConfiguration(
+            programme_id=data["programme_a"].id,
+            siwes_status="Required",
+        )
+        configuration_other = SIWESConfiguration(
+            programme_id=data["programme_a_other"].id,
+            siwes_status="Required",
+        )
+
+        db.session.add_all([
+            configuration_a,
+            configuration_other,
+        ])
+        db.session.commit()
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = data["user"].id
+
+        response = self.client.get("/admin/siwes-configurations")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            data["programme_a"].name.encode(),
+            response.data,
+        )
+        self.assertNotIn(
+            data["programme_a_other"].name.encode(),
+            response.data,
+        )
+
+    def test_siwes_configuration_list_denies_platform_administrator_without_permission(self):
+        data = self._create_platform_admin_security_fixture()
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = data["platform_admin"].id
+
+        response = self.client.get("/admin/siwes-configurations")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn(
+            b"Forbidden",
+            response.data,
+        )
+
+    def test_siwes_configuration_list_denies_student(self):
+        data = self._create_authorization_fixture()
+
+        student_user = User(
+            full_name="SIWES List Student",
+            email="siwes-list-student@example.com",
+            account_status="Active",
+        )
+        student_user.set_password("student-password-123")
+
+        db.session.add(student_user)
+        db.session.commit()
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = student_user.id
+
+        response = self.client.get("/admin/siwes-configurations")
+
+        self.assertEqual(response.status_code, 403)
+        self.assertIn(
+            b"Forbidden",
+            response.data,
+        )
+
+    def test_siwes_configuration_permission_allows_assigned_department_scope(self):
+        data = self._create_authorization_fixture()
+        self.assertTrue(user_has_permission(
+            data['user'],
+            'manage_siwes_configuration',
+            institution_id=data['institution_a'].id,
+            department_id=data['department_a'].id
+        ))
+
+    def test_siwes_configuration_permission_allows_programme_inside_assigned_department(self):
+        data = self._create_authorization_fixture()
+        self.assertTrue(user_has_permission(
+            data['user'],
+            'manage_siwes_configuration',
+            programme_id=data['programme_a'].id
+        ))
+
+    def test_siwes_configuration_permission_denies_other_department_same_institution(self):
+        data = self._create_authorization_fixture()
+        self.assertFalse(user_has_permission(
+            data['user'],
+            'manage_siwes_configuration',
+            institution_id=data['institution_a'].id,
+            department_id=data['department_a_other'].id
+        ))
+
+    def test_siwes_configuration_permission_denies_student(self):
+        data = self._create_authorization_fixture()
+
+        student_user = User(
+            full_name="SIWES Configuration Student",
+            email="siwes-config-student@example.com",
+            account_status="Active",
+        )
+        student_user.set_password("student-password-123")
+
+        db.session.add(student_user)
+        db.session.commit()
+
+        self.assertFalse(user_has_permission(
+            student_user,
+            "manage_siwes_configuration",
+            institution_id=data["institution_a"].id,
+            department_id=data["department_a"].id,
+        ))
+
+    def test_siwes_configuration_permission_denies_other_institution(self):
+        data = self._create_authorization_fixture()
+        self.assertFalse(user_has_permission(
+            data['user'],
+            'manage_siwes_configuration',
+            institution_id=data['institution_b'].id,
+            department_id=data['department_b'].id
+        ))
+
+    def test_siwes_configuration_permission_denies_mismatched_hierarchy(self):
+        data = self._create_authorization_fixture()
+        self.assertFalse(user_has_permission(
+            data['user'],
+            'manage_siwes_configuration',
+            institution_id=data['institution_a'].id,
+            department_id=data['department_b'].id
+        ))
+
+    def test_siwes_configuration_permission_denies_platform_administrator(self):
+        data = self._create_platform_admin_security_fixture()
+        self.assertFalse(user_has_permission(
+            data['platform_admin'],
+            'manage_siwes_configuration'
         ))
 
     def test_authorization_denies_missing_permission(self):
@@ -5218,6 +5588,83 @@ class AcademicDirectoryImportServiceTestCase(DSATestCase):
             institution.id,
         )
 
+    def test_real_nbte_source_identity_returns_existing_identity(self):
+        from services.nbte_directory_adapter import (
+            NBTEHTMLAdapter,
+            NBTEDirectoryAdapter,
+        )
+        from services.academic_directory_import import (
+            AcademicDirectorySourceRecord,
+        )
+
+        snapshot = Path("nbte_pucprocess_pall_snapshot.html")
+
+        self.assertTrue(
+            snapshot.exists(),
+            "Real NBTE PALL snapshot is required.",
+        )
+
+        html = snapshot.read_text(encoding="utf-8")
+
+        rows = NBTEHTMLAdapter.parse_directory_rows(html)
+
+        row = next(
+            row
+            for row in rows
+            if row.external_identifier == "100242"
+        )
+
+        record = NBTEDirectoryAdapter.to_source_record(row)
+
+        from models import AcademicDirectorySourceIdentity
+
+        institution = Institution(
+            name="Federal Polytechnic Kaura-Namoda",
+            normalized_name="federal polytechnic kaura-namoda",
+            institution_type="Federal",
+            state="Zamfara",
+            is_active=True,
+        )
+
+        db.session.add(institution)
+        db.session.flush()
+
+        identity = AcademicDirectorySourceIdentity(
+            data_source_id=self.source.id,
+            external_identifier=record.external_identifier,
+            external_name=record.external_name,
+            normalized_external_name=(
+                "federal polytechnic kaura-namoda"
+            ),
+            institution_id=institution.id,
+            reference_url=record.reference_url,
+        )
+
+        db.session.add(identity)
+        db.session.flush()
+
+        service = self._import_service()
+
+        result = service.resolve(
+            record,
+            data_source_id=self.source.id,
+        )
+
+        self.assertEqual(
+            result.result,
+            "EXISTING_SOURCE_IDENTITY",
+        )
+
+        self.assertEqual(
+            result.matched_institution_id,
+            institution.id,
+        )
+
+        self.assertEqual(
+            result.matched_institution_name,
+            "Federal Polytechnic Kaura-Namoda",
+        )
+
     def test_ambiguous_match_returns_review_required(self):
         from models import AcademicDirectorySourceIdentity
         from services.academic_directory_import import (
@@ -5970,3 +6417,4 @@ class AcademicDirectoryPublicationServiceTestCase(unittest.TestCase):
             self.Institution.query.count(),
             before,
         )
+

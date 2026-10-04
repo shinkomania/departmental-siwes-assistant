@@ -1,0 +1,252 @@
+﻿{% extends "base.html" %}
+
+{% block title %}
+SIWES Evidence Review | Platform Administration | DSA
+{% endblock %}
+
+{% block content %}
+<div class="admin-page">
+
+    <div class="admin-page-header">
+        <div>
+            <span class="admin-eyebrow">SIWES Evidence Review</span>
+            <h1>{{ review.programme_name }}</h1>
+            <p>
+                {{ review.institution_name }}
+                {% if review.academic_unit_name %}
+                    · {{ review.academic_unit_name }}
+                {% endif %}
+                · {{ review.department_name }}
+            </p>
+        </div>
+
+        <div>
+            <span class="status-badge">
+                READ-ONLY REVIEW
+            </span>
+        </div>
+    </div>
+
+    <section class="admin-card">
+        <div class="admin-section-heading">
+            <div>
+                <span class="admin-eyebrow">Academic Identity</span>
+                <h2>Programme identity</h2>
+            </div>
+        </div>
+
+        <div class="form-grid">
+            <div class="form-field">
+                <label>Institution</label>
+                <div>{{ review.institution_name }}</div>
+            </div>
+
+            <div class="form-field">
+                <label>Academic Unit</label>
+                <div>{{ review.academic_unit_name or "Not recorded" }}</div>
+            </div>
+
+            <div class="form-field">
+                <label>Department</label>
+                <div>{{ review.department_name }}</div>
+            </div>
+
+            <div class="form-field">
+                <label>Programme</label>
+                <div>{{ review.programme_name }}</div>
+            </div>
+
+            <div class="form-field">
+                <label>Award</label>
+                <div>{{ review.programme_award or "Not recorded" }}</div>
+            </div>
+        </div>
+    </section>
+
+    <section class="admin-card">
+        <div class="admin-section-heading">
+            <div>
+                <span class="admin-eyebrow">Evidence</span>
+                <h2>Observed SIWES evidence</h2>
+            </div>
+        </div>
+
+        <div class="form-grid">
+
+            <div class="form-field">
+                <label>ITF institution match</label>
+                <div>
+                    {% if review.evidence.matched_itf_institution %}
+                        <span class="status-badge">Matched</span>
+                    {% else %}
+                        <span class="status-badge">Not matched</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label>ITF discipline match</label>
+                <div>
+                    {% if review.evidence.matched_itf_discipline %}
+                        <span class="status-badge">Matched</span>
+                    {% else %}
+                        <span class="status-badge">Not matched</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label>Regulatory programme match</label>
+                <div>
+                    {% if review.evidence.matched_regulatory_programme %}
+                        <span class="status-badge">Matched</span>
+                    {% else %}
+                        <span class="status-badge">Not established</span>
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label>ITF institution records loaded</label>
+                <div>{{ institution_record_count }}</div>
+            </div>
+
+            <div class="form-field">
+                <label>ITF course records loaded</label>
+                <div>{{ course_record_count }}</div>
+            </div>
+
+        </div>
+    </section>
+
+    <section class="admin-card">
+        <div class="admin-section-heading">
+            <div>
+                <span class="admin-eyebrow">Verification</span>
+                <h2>SIWES verification result</h2>
+            </div>
+        </div>
+
+        <div class="form-grid">
+
+            <div class="form-field">
+                <label>Status</label>
+                <div>
+                    <span class="status-badge">
+                        {{ review.verification.status }}
+                    </span>
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label>Verified</label>
+                <div>
+                    {{ "Yes" if review.verification.verified else "No" }}
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label>Manual review required</label>
+                <div>
+                    {{ "Yes" if review.verification.requires_manual_review else "No" }}
+                </div>
+            </div>
+
+            <div class="form-field form-field-full">
+                <label>Reason</label>
+                <div>
+                    {{ review.verification.reason }}
+                </div>
+            </div>
+
+        </div>
+    </section>
+
+    <section class="admin-card">
+        <div class="admin-section-heading">
+            <div>
+                <span class="admin-eyebrow">Proposal</span>
+                <h2>Proposed SIWES configuration</h2>
+            </div>
+        </div>
+
+        <div class="form-grid">
+
+            <div class="form-field">
+                <label>Proposed status</label>
+                <div>
+                    <span class="status-badge">
+                        {{ review.proposal.status }}
+                    </span>
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label>Eligible level</label>
+                <div>{{ review.proposal.eligible_level or "Not proposed" }}</div>
+            </div>
+
+            <div class="form-field">
+                <label>Duration</label>
+                <div>
+                    {% if review.proposal.duration_months %}
+                        {{ review.proposal.duration_months }} month(s)
+                    {% else %}
+                        Not proposed
+                    {% endif %}
+                </div>
+            </div>
+
+            <div class="form-field">
+                <label>Timing</label>
+                <div>{{ review.proposal.timing or "Not proposed" }}</div>
+            </div>
+
+            <div class="form-field">
+                <label>Semester</label>
+                <div>{{ review.proposal.semester or "Not proposed" }}</div>
+            </div>
+
+            <div class="form-field">
+                <label>Verified</label>
+                <div>
+                    {{ "Yes" if review.proposal.verified else "No" }}
+                </div>
+            </div>
+
+            <div class="form-field form-field-full">
+                <label>Proposal reason</label>
+                <div>
+                    {{ review.proposal.reason }}
+                </div>
+            </div>
+
+        </div>
+    </section>
+
+    <section class="admin-card">
+        <div class="admin-section-heading">
+            <div>
+                <span class="admin-eyebrow">Safety Boundary</span>
+                <h2>Read-only review</h2>
+            </div>
+        </div>
+
+        <p>
+            This page prepares evidence and a proposed SIWES configuration
+            for Platform Admin review. It does not create, modify, verify,
+            or publish a SIWES configuration.
+        </p>
+
+        <div class="admin-form-actions">
+            <a
+                class="button button-secondary"
+                href="{{ url_for('admin.siwes_configurations') }}"
+            >
+                Back to SIWES Configurations
+            </a>
+        </div>
+    </section>
+
+</div>
+{% endblock %}

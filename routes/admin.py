@@ -1,4 +1,4 @@
-"""
+﻿"""
 Platform Administration Routes
 ------------------------------
 Provides the secured DSA Platform Administration interface.
@@ -45,7 +45,7 @@ from models.guide import GuideTopic
 from models.organization import Organization
 from models.student import StudentProfile
 from models.user import User
-from models.academic import Programme, SIWESConfiguration
+from models.academic import AcademicUnit, Department, Programme, SIWESConfiguration
 
 from routes.student import (
     AREAS_OF_INTEREST,
@@ -54,6 +54,15 @@ from routes.student import (
 )
 
 from services.authorization import user_has_permission
+from services.siwes_admin_review_preparation import (
+    build_siwes_admin_review_context,
+)
+from services.itf_siwes_institution_adapter import (
+    ITFSIWESInstitutionAdapter,
+)
+from services.itf_siwes_course_adapter import (
+    ITFSIWESCourseAdapter,
+)
 from services.directory_request_review import (
     DirectoryRequestReviewError,
     approve_directory_request,
@@ -71,6 +80,7 @@ admin_bp = Blueprint(
 
 
 PLATFORM_ADMIN_PERMISSION = "access_platform_admin_panel"
+SIWES_CONFIGURATION_PERMISSION = "manage_siwes_configuration"
 
 ACTIVE_ACCOUNT_STATUS = "Active"
 SUSPENDED_ACCOUNT_STATUS = "Suspended"
@@ -462,17 +472,161 @@ def dashboard():
 
 
 
-@admin_bp.route("/siwes-configurations")
-@admin_required
-def siwes_configurations():
-    """Browse programme-level SIWES configurations."""
+def siwes_configuration_required(f):
+    """
+    Require the scoped SIWES configuration-management permission.
 
-    programmes = (
-        Programme.query
-        .join(SIWESConfiguration)
-        .order_by(Programme.name.asc())
-        .all()
+    Access is evaluated against the target programme so:
+    - institution-scoped assignments can manage programmes in their institution;
+    - department-scoped assignments can manage programmes in their department;
+    - programme-scoped assignments can manage only that programme;
+    - global Platform Administration does not grant this permission unless
+      the role explicitly carries it.
+    """
+
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        user = _current_user()
+
+        if user is None:
+            flash(
+                "Please sign in to manage SIWES configuration.",
+                "warning",
+            )
+            return redirect(
+                url_for(
+                    "auth.login",
+                    next=request.url,
+                )
+            )
+
+        programme_id = kwargs.get("programme_id")
+
+        if programme_id is None:
+            return (
+                "Forbidden: a target programme is required "
+                "for SIWES configuration management.",
+                403,
+            )
+
+        if not user_has_permission(
+            user,
+            SIWES_CONFIGURATION_PERMISSION,
+            programme_id=programme_id,
+        ):
+            return (
+                "Forbidden: your account does not have permission "
+                "to manage SIWES configuration for this programme.",
+                403,
+            )
+
+        return f(*args, **kwargs)
+
+    return decorated_function
+
+
+@admin_bp.route("/siwes-configurations")
+def siwes_configurations():
+    """Browse SIWES configurations within the user's authorized scope."""
+
+    user = _current_user()
+
+    if user is None:
+        flash(
+            "Please sign in to manage SIWES configuration.",
+            "warning",
+        )
+        return redirect(
+            url_for(
+                "auth.login",
+                next=request.url,
+            )
+        )
+
+    # Platform administrators may access the list only when their
+    # assignment explicitly carries the SIWES configuration permission.
+    platform_admin = _current_platform_administrator()
+
+    if platform_admin is not None and user_has_permission(
+        user,
+        SIWES_CONFIGURATION_PERMISSION,
+    ):
+        programmes = (
+            Programme.query
+            .join(SIWESConfiguration)
+            .order_by(Programme.name.asc())
+            .all()
+        )
+
+        return render_template(
+            "admin/siwes_configurations.html",
+            programmes=programmes,
+        )
+
+    # Build the visible programme set from the user's approved,
+    # non-expired assignments carrying the SIWES configuration permission.
+    authorized_programmes = []
+
+    for assignment in user.role_assignments:
+        if assignment.status != APPROVED_ASSIGNMENT_STATUS:
+            continue
+
+        if assignment.expires_at is not None and assignment.expires_at <= datetime.utcnow():
+            continue
+
+        role = assignment.role
+
+        if role is None or not role.is_active:
+            continue
+
+        if not any(
+            permission.slug == SIWES_CONFIGURATION_PERMISSION
+            for permission in role.permissions
+        ):
+            continue
+
+        query = Programme.query.join(SIWESConfiguration)
+
+        if assignment.programme_id is not None:
+            query = query.filter(
+                Programme.id == assignment.programme_id
+            )
+        elif assignment.department_id is not None:
+            query = query.filter(
+                Programme.department_id == assignment.department_id
+            )
+        elif assignment.institution_id is not None:
+            query = (
+                query
+                .join(Programme.department)
+                .join(Department.academic_unit)
+                .filter(
+                    AcademicUnit.institution_id
+                    == assignment.institution_id
+                )
+            )
+        else:
+            continue
+
+        authorized_programmes.extend(query.all())
+
+    # Deduplicate programmes where a user has overlapping approved scopes.
+    programmes = {
+        programme.id: programme
+        for programme in authorized_programmes
+    }
+
+    programmes = sorted(
+        programmes.values(),
+        key=lambda programme: programme.name.lower(),
     )
+
+    if not programmes:
+        return (
+            "Forbidden: your account does not have permission "
+            "to access SIWES configurations.",
+            403,
+        )
 
     return render_template(
         "admin/siwes_configurations.html",
@@ -484,7 +638,7 @@ def siwes_configurations():
     "/siwes-configurations/<int:programme_id>/edit",
     methods=["GET", "POST"],
 )
-@admin_required
+@siwes_configuration_required
 def edit_siwes_configuration(programme_id):
     """Review and edit the SIWES configuration for one programme."""
 
@@ -629,6 +783,44 @@ def edit_siwes_configuration(programme_id):
         configuration=configuration,
     )
 
+
+@admin_bp.route("/siwes-review/<int:programme_id>")
+@admin_required
+def siwes_review(programme_id):
+    """
+    Read-only Platform Admin SIWES evidence review.
+
+    This page prepares evidence, verification, and a proposed SIWES
+    configuration without creating or modifying SIWESConfiguration.
+    """
+    programme = Programme.query.get_or_404(programme_id)
+
+    institution_snapshot = "itf_institution_source_snapshot.html"
+    course_snapshot = "itf_siwes_course_source_snapshot.html"
+
+    institution_adapter = ITFSIWESInstitutionAdapter()
+    course_adapter = ITFSIWESCourseAdapter()
+
+    itf_institution_records = institution_adapter.parse_snapshot(
+        institution_snapshot
+    )
+    itf_course_records = course_adapter.parse_snapshot(
+        course_snapshot
+    )
+
+    review_context = build_siwes_admin_review_context(
+        programme,
+        itf_institution_records=itf_institution_records,
+        itf_course_records=itf_course_records,
+    )
+
+    return render_template(
+        "admin/siwes_review.html",
+        programme=programme,
+        review=review_context,
+        institution_record_count=len(itf_institution_records),
+        course_record_count=len(itf_course_records),
+    )
 
 @admin_bp.route("/organizations")
 @admin_required
