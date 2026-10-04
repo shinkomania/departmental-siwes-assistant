@@ -3428,6 +3428,33 @@ class DSATestCase(unittest.TestCase):
             department_id=data['department_b'].id
         ))
 
+    def test_siwes_configuration_edit_get_does_not_create_configuration(self):
+        data = self._create_authorization_fixture()
+
+        self.assertIsNone(
+            data["programme_a"].siwes_configuration
+        )
+
+        with self.client.session_transaction() as session:
+            session["user_id"] = data["user"].id
+
+        response = self.client.get(
+            f'/admin/siwes-configurations/{data["programme_a"].id}/edit'
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            b"SIWES Configuration",
+            response.data
+        )
+
+        db.session.expire_all()
+
+        configuration = SIWESConfiguration.query.filter_by(
+            programme_id=data["programme_a"].id
+        ).first()
+
+        self.assertIsNone(configuration)
     def test_siwes_configuration_edit_get_allows_authorized_department_coordinator(self):
         data = self._create_authorization_fixture()
 
@@ -6417,4 +6444,5 @@ class AcademicDirectoryPublicationServiceTestCase(unittest.TestCase):
             self.Institution.query.count(),
             before,
         )
+
 

@@ -651,8 +651,6 @@ def edit_siwes_configuration(programme_id):
             programme_id=programme.id,
             siwes_status="Pending Verification",
         )
-        db.session.add(configuration)
-        db.session.flush()
 
     if request.method == "POST":
         status = request.form.get("siwes_status", "").strip()
@@ -766,6 +764,8 @@ def edit_siwes_configuration(programme_id):
         else:
             configuration.last_verified = None
 
+        if configuration.id is None:
+            db.session.add(configuration)
         db.session.commit()
 
         flash(
