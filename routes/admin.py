@@ -54,6 +54,12 @@ from routes.student import (
 )
 
 from services.authorization import user_has_permission
+from services.siwes_admin_decision import (
+    resolve_siwes_admin_decision,
+)
+from services.siwes_configuration_persistence import (
+    persist_approved_siwes_configuration,
+)
 from services.siwes_admin_review_preparation import (
     build_siwes_admin_review_context,
 )
@@ -784,11 +790,11 @@ def edit_siwes_configuration(programme_id):
     )
 
 
-@admin_bp.route("/siwes-review/<int:programme_id>")
+@admin_bp.route("/siwes-review/<int:programme_id>", methods=["GET", "POST"])
 @admin_required
 def siwes_review(programme_id):
     """
-    Read-only Platform Admin SIWES evidence review.
+    Platform Admin SIWES evidence review and explicit decision boundary.
 
     This page prepares evidence, verification, and a proposed SIWES
     configuration without creating or modifying SIWESConfiguration.
@@ -814,10 +820,67 @@ def siwes_review(programme_id):
         itf_course_records=itf_course_records,
     )
 
+
+    decision_result = None
+
+    if request.method == "POST":
+        decision = request.form.get("decision", "").strip().lower()
+
+        if decision not in {"approve", "reject"}:
+            flash(
+                "A valid SIWES review decision is required.",
+                "danger",
+            )
+            return redirect(
+                url_for(
+                    "admin.siwes_review",
+                    programme_id=programme.id,
+                )
+            )
+
+        decision_result = resolve_siwes_admin_decision(
+            review_context.verification,
+            decision,
+        )
+
+        if decision_result.accepted and decision_result.configuration_status:
+            try:
+                proposal = review_context.proposal
+                persist_approved_siwes_configuration(
+                    programme,
+                    proposal,
+                    decision_result,
+                )
+                db.session.commit()
+            except Exception as exc:
+                db.session.rollback()
+                flash(
+                    f"Unable to persist SIWES decision: {exc}",
+                    "danger",
+                )
+                return redirect(
+                    url_for(
+                        "admin.siwes_review",
+                        programme_id=programme.id,
+                    )
+                )
+
+            flash(
+                f'SIWES review for "{programme.name}" approved.',
+                "success",
+            )
+            return redirect(
+                url_for(
+                    "admin.siwes_review",
+                    programme_id=programme.id,
+                )
+            )
+
     return render_template(
         "admin/siwes_review.html",
         programme=programme,
         review=review_context,
+        decision_result=decision_result,
         institution_record_count=len(itf_institution_records),
         course_record_count=len(itf_course_records),
     )

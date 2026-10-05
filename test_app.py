@@ -26,6 +26,8 @@ from models.notification import Notification
 from models.provenance import DataSource, SourceEvidence
 from services.placement_search import PlacementSearchService
 from services.authorization import user_has_permission
+from services.siwes_configuration_proposal import SIWESConfigurationProposal
+from services.siwes_verification import SIWESVerificationResult
 from services.notification_service import (
     NotificationServiceError,
     create_notification,
@@ -3368,6 +3370,142 @@ class DSATestCase(unittest.TestCase):
 
         self.assertNotEqual(response.status_code, 403)
 
+    def test_siwes_review_post_requires_explicit_decision(self):
+        hierarchy = self._create_authorization_fixture()
+        admin = self._create_platform_admin_security_fixture()
+
+        programme_id = hierarchy["programme_a"].id
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = admin["platform_admin"].id
+
+        response = self.client.post(
+            f"/admin/siwes-review/{programme_id}",
+            data={},
+        )
+
+        self.assertNotEqual(response.status_code, 405)
+
+        configuration = SIWESConfiguration.query.filter_by(
+            programme_id=programme_id
+        ).first()
+
+        self.assertIsNone(configuration)
+
+    def test_siwes_review_approved_decision_persists_configuration(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        hierarchy = self._create_authorization_fixture()
+        admin = self._create_platform_admin_security_fixture()
+
+        programme = hierarchy["programme_a"]
+
+        verification = SIWESVerificationResult(
+            status="Required",
+            verified=True,
+            requires_manual_review=False,
+            reason="Verified SIWES status for integration test.",
+        )
+
+        proposal = SIWESConfigurationProposal(
+            status="Required",
+            eligible_level="400 Level",
+            duration_months=6,
+            timing="After second semester",
+            semester=None,
+            required_forms="ITF Form 8",
+            special_requirements=None,
+            verification_source="ITF",
+            verification_reference="ITF-INTEGRATION-001",
+            requires_manual_review=False,
+            verified=True,
+            reason="Verified SIWES status for integration test.",
+        )
+
+        review_context = SimpleNamespace(
+            verification=verification,
+            proposal=proposal,
+        )
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = admin["platform_admin"].id
+
+        with patch(
+            "routes.admin.build_siwes_admin_review_context",
+            return_value=review_context,
+        ):
+            response = self.client.post(
+                f"/admin/siwes-review/{programme.id}",
+                data={"decision": "approve"},
+            )
+
+        self.assertEqual(response.status_code, 302)
+
+        configuration = SIWESConfiguration.query.filter_by(
+            programme_id=programme.id
+        ).first()
+
+        self.assertIsNotNone(configuration)
+        self.assertEqual(configuration.siwes_status, "Required")
+        self.assertEqual(configuration.duration_months, 6)
+        self.assertEqual(configuration.eligible_level, "400 Level")
+        self.assertEqual(configuration.required_forms, "ITF Form 8")
+        self.assertEqual(configuration.verification_source, "ITF")
+        self.assertEqual(
+            configuration.verification_reference,
+            "ITF-INTEGRATION-001",
+        )
+        self.assertIsNotNone(configuration.last_verified)
+
+    def test_siwes_review_reject_decision_does_not_persist_configuration(self):
+        hierarchy = self._create_authorization_fixture()
+        admin = self._create_platform_admin_security_fixture()
+
+        programme = hierarchy["programme_a"]
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = admin["platform_admin"].id
+
+        response = self.client.post(
+            f"/admin/siwes-review/{programme.id}",
+            data={"decision": "reject"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+
+        configuration = SIWESConfiguration.query.filter_by(
+            programme_id=programme.id
+        ).first()
+
+        self.assertIsNone(configuration)
+
+    def test_siwes_review_post_rejects_invalid_decision(self):
+        hierarchy = self._create_authorization_fixture()
+        admin = self._create_platform_admin_security_fixture()
+
+        programme_id = hierarchy["programme_a"].id
+
+        with self.client.session_transaction() as sess:
+            sess.clear()
+            sess["user_id"] = admin["platform_admin"].id
+
+        response = self.client.post(
+            f"/admin/siwes-review/{programme_id}",
+            data={"decision": "invalid"},
+        )
+
+        self.assertNotEqual(response.status_code, 405)
+
+        configuration = SIWESConfiguration.query.filter_by(
+            programme_id=programme_id
+        ).first()
+
+        self.assertIsNone(configuration)
+
     def test_non_platform_admin_cannot_access_siwes_review_route(self):
         hierarchy = self._create_authorization_fixture()
         admin = self._create_platform_admin_security_fixture()
@@ -6444,5 +6582,7 @@ class AcademicDirectoryPublicationServiceTestCase(unittest.TestCase):
             self.Institution.query.count(),
             before,
         )
+
+
 
 

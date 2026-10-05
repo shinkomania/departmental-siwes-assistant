@@ -22,6 +22,7 @@ from typing import Optional
 from services.siwes_verification import (
     STATUS_NO_SIWES,
     STATUS_PENDING,
+    STATUS_OPTIONAL,
     STATUS_REQUIRED,
     SIWESVerificationResult,
 )
@@ -82,6 +83,7 @@ def build_siwes_configuration_proposal(
 
     if verification.status not in {
         STATUS_REQUIRED,
+        STATUS_OPTIONAL,
         STATUS_NO_SIWES,
         STATUS_PENDING,
     }:

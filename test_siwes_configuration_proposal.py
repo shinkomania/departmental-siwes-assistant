@@ -12,6 +12,7 @@ from services.siwes_verification import (
     STATUS_NO_SIWES,
     STATUS_PENDING,
     STATUS_REQUIRED,
+    STATUS_OPTIONAL,
     SIWESVerificationResult,
 )
 
@@ -142,6 +143,24 @@ class SIWESConfigurationProposalTests(unittest.TestCase):
                 None,
             )
 
+
+    def test_verified_optional_produces_optional_proposal(self):
+        verification = SIWESVerificationResult(
+            status=STATUS_OPTIONAL,
+            verified=True,
+            requires_manual_review=False,
+            reason="Verified Optional.",
+        )
+
+        proposal = build_siwes_configuration_proposal(
+            verification,
+            verification_source="ITF",
+            verification_reference="ITF-OPTIONAL-001",
+        )
+
+        self.assertEqual(proposal.status, STATUS_OPTIONAL)
+        self.assertTrue(proposal.verified)
+        self.assertFalse(proposal.requires_manual_review)
 
 if __name__ == "__main__":
     unittest.main()
