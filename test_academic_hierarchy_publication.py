@@ -335,6 +335,107 @@ class AcademicHierarchyPublicationTests(unittest.TestCase):
             1,
         )
 
+    def test_institution_only_can_be_published(self):
+        service = AcademicHierarchyPublicationService(db.session)
+
+        record = self._record(
+            unit=None,
+            department=None,
+            programme=None,
+        )
+
+        result = service.publish(
+            record,
+            data_source_id=self.source.id,
+        )
+
+        self.assertEqual(
+            result.result,
+            "PUBLISHED",
+        )
+
+        self.assertIsNotNone(
+            result.institution_id,
+        )
+
+        self.assertIsNone(
+            result.academic_unit_id,
+        )
+
+        self.assertIsNone(
+            result.department_id,
+        )
+
+        self.assertIsNone(
+            result.programme_id,
+        )
+
+        self.assertTrue(
+            result.created_institution,
+        )
+
+        self.assertFalse(
+            result.created_academic_unit,
+        )
+
+        self.assertFalse(
+            result.created_department,
+        )
+
+        self.assertFalse(
+            result.created_programme,
+        )
+
+        self.assertEqual(
+            Institution.query.count(),
+            1,
+        )
+
+        self.assertEqual(
+            AcademicUnit.query.count(),
+            0,
+        )
+
+        self.assertEqual(
+            Department.query.count(),
+            0,
+        )
+
+        self.assertEqual(
+            Programme.query.count(),
+            0,
+        )
+
+        self.assertEqual(
+            AcademicDirectorySourceIdentity.query.count(),
+            1,
+        )
+
+        self.assertEqual(
+            SourceEvidence.query.count(),
+            1,
+        )
+
+        institution = db.session.get(
+            Institution,
+            result.institution_id,
+        )
+
+        self.assertEqual(
+            institution.name,
+            "Example University",
+        )
+
+        self.assertEqual(
+            institution.directory_status,
+            "Pending Verification",
+        )
+
+        self.assertEqual(
+            SIWESConfiguration.query.count(),
+            0,
+        )
+
     def test_partial_unit_can_be_published(self):
         institution = Institution(
             name="Example University",
@@ -477,3 +578,4 @@ class AcademicHierarchyPublicationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
