@@ -6,7 +6,12 @@ Exports the shared database instance and all application data models.
 from .db import db
 from .student import StudentProfile
 from .organization import Organization
-from .application import SavedOrganization, PlacementApplication
+from .application import (
+    SavedOrganization,
+    PlacementApplication,
+    ApplicationEvidence,
+    ApplicationVerificationEvent,
+)
 from .guide import GuideTopic
 from .academic import (
     Institution,
@@ -34,6 +39,8 @@ __all__ = [
     'Organization',
     'SavedOrganization',
     'PlacementApplication',
+    'ApplicationEvidence',
+    'ApplicationVerificationEvent',
     'GuideTopic',
     'Institution',
     'AcademicUnit',

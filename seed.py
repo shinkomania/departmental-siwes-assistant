@@ -1,4 +1,4 @@
-﻿"""
+"""
 Database Seeding Script
 -----------------------
 Seeds programme-neutral SIWES guidance, access-control defaults, starter
@@ -206,6 +206,9 @@ PERMISSIONS = [
     ('Review Escalated Cases', 'review_escalated_cases'),
     ('Verify Student Placement', 'verify_student_placement'),
     ('View Department Students', 'view_department_students'),
+    ('View Department Evidence', 'view_department_evidence'),
+    ('Review Placement Verifications', 'review_placement_verifications'),
+    ('Verify Placement Outcomes', 'verify_placement_outcomes'),
     ('Review Placement Evidence', 'review_placement_evidence'),
     ('Manage SIWES Configuration', 'manage_siwes_configuration'),
     ('Publish Department Notice', 'publish_department_notice'),
@@ -291,6 +294,9 @@ ROLE_DEFINITIONS = {
         'permissions': [
             'verify_student_placement',
             'view_department_students',
+            'view_department_evidence',
+            'review_placement_verifications',
+            'verify_placement_outcomes',
             'review_placement_evidence',
             'manage_siwes_configuration',
             'publish_department_notice',

@@ -42,6 +42,11 @@ class Config:
 
     SQLALCHEMY_TRACK_MODIFICATIONS = False
 
+    # Private evidence upload configuration (outside static/)
+    EVIDENCE_UPLOAD_FOLDER = str(INSTANCE_DIR / "uploads" / "evidence")
+    MAX_CONTENT_LENGTH = 5 * 1024 * 1024  # 5 MB
+    ALLOWED_EVIDENCE_EXTENSIONS = {"pdf", "jpg", "jpeg", "png"}
+
     # Placement Web Search API Configuration
     SEARCH_API_KEY = os.environ.get(
         "SEARCH_API_KEY",
