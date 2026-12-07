@@ -949,11 +949,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                     "Select your institution",
                     "",
                     function (item) {
-                        return item.city
-                            ? item.name + ", " + item.city
-                            : (item.state
-                                ? item.name + ", " + item.state
-                                : item.name);
+                        return item.display_name || item.name;
                     }
                 );
             }
@@ -964,7 +960,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                 "Select your institution",
                 selected.institution,
                 function (item) {
-                    return item.city ? item.name + ", " + item.city : (item.state ? item.name + ", " + item.state : item.name);
+                    return item.display_name || item.name;
                 }
             );
         } catch (error) {

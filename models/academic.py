@@ -44,6 +44,15 @@ class Institution(db.Model):
         "Claimed",
     )
 
+    PUBLIC_NAMING_CITY = "CITY"
+    PUBLIC_NAMING_STATE = "STATE"
+    PUBLIC_NAMING_NONE = "NONE"
+    PUBLIC_NAMING_STYLES = (
+        PUBLIC_NAMING_CITY,
+        PUBLIC_NAMING_STATE,
+        PUBLIC_NAMING_NONE,
+    )
+
     id = db.Column(db.Integer, primary_key=True)
     name = db.Column(db.String(200), nullable=False)
 
@@ -54,6 +63,13 @@ class Institution(db.Model):
         nullable=False,
         index=True,
     )
+
+    # Optional established public-facing display representation determined
+    # during institutional research (e.g. 'Ahmadu Bello University, Zaria').
+    public_name = db.Column(db.String(200))
+
+    # Optional institutional public-naming style ('CITY', 'STATE', or 'NONE').
+    public_naming_style = db.Column(db.String(20))
 
     # Examples: University, Polytechnic, College of Technology,
     # College of Agriculture, College of Education.
@@ -79,6 +95,67 @@ class Institution(db.Model):
 
     is_active = db.Column(db.Boolean, default=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
+
+    @property
+    def display_name(self):
+        """
+        Return the established public-facing display representation for this institution.
+
+        Precedence:
+        1. Explicit public_name established during research (e.g. 'Ahmadu Bello University, Zaria').
+        2. Configured public_naming_style:
+           - 'CITY':  institution.name + ', ' + institution.city
+           - 'STATE': institution.name + ', ' + institution.state
+           - 'NONE':  institution.name
+        3. Backward-compatible default: if city is available, display name with city;
+           otherwise display institution name.
+        """
+        if self.public_name:
+            return self.public_name
+
+        if self.public_naming_style == self.PUBLIC_NAMING_CITY:
+            return f"{self.name}, {self.city}" if self.city else self.name
+        elif self.public_naming_style == self.PUBLIC_NAMING_STATE:
+            return f"{self.name}, {self.state}" if self.state else self.name
+        elif self.public_naming_style == self.PUBLIC_NAMING_NONE:
+            return self.name
+
+        if self.city:
+            return f"{self.name}, {self.city}"
+        return self.name
+
+    def configure_public_naming(self, style=None, public_name=None):
+        """
+        Configure the public display representation established during institutional research.
+
+        Parameters:
+            style: One of 'CITY', 'STATE', 'NONE', or None.
+            public_name: Optional explicit display override.
+        """
+        if style is not None and style not in self.PUBLIC_NAMING_STYLES:
+            raise ValueError(
+                f"Invalid public naming style: {style!r}. "
+                f"Must be one of {self.PUBLIC_NAMING_STYLES}."
+            )
+        self.public_naming_style = style
+        if public_name is not None:
+            self.public_name = public_name
+        elif style == self.PUBLIC_NAMING_CITY and self.city:
+            self.public_name = f"{self.name}, {self.city}"
+        elif style == self.PUBLIC_NAMING_STATE and self.state:
+            self.public_name = f"{self.name}, {self.state}"
+        elif style == self.PUBLIC_NAMING_NONE:
+            self.public_name = self.name
+
+    def retire(self):
+        """
+        Safely retire this institution record.
+
+        Sets is_active to False and directory_status to 'Inactive'.
+        Preserves all dependent records and relationships intact.
+        """
+        self.is_active = False
+        self.directory_status = "Inactive"
 
 
 class AcademicUnit(db.Model):

@@ -202,6 +202,9 @@ def academic_institutions():
             {
                 "id": institution.id,
                 "name": institution.name,
+                "display_name": institution.display_name,
+                "public_name": institution.public_name,
+                "public_naming_style": institution.public_naming_style,
                 "type": institution.institution_type,
                 "city": institution.city,
                 "state": institution.state,
